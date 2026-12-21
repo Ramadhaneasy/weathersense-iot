@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS sensor_readings (
   device_id UUID NOT NULL REFERENCES devices(id) ON DELETE RESTRICT,
   temperature NUMERIC(5, 2) NOT NULL CHECK (temperature >= -40 AND temperature <= 100),
   humidity NUMERIC(5, 2) NOT NULL CHECK (humidity >= 0 AND humidity <= 100),
+  light_mode VARCHAR(10) NOT NULL DEFAULT 'legacy' CHECK (light_mode IN ('legacy','digital','analog')),
   light_raw INTEGER NOT NULL CHECK (light_raw >= 0 AND light_raw <= 4095),
   light_percent NUMERIC(5, 2) NOT NULL CHECK (light_percent >= 0 AND light_percent <= 100),
   light_category VARCHAR(60) NOT NULL,
@@ -69,6 +70,8 @@ CREATE TABLE IF NOT EXISTS sensor_readings (
   recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS light_mode VARCHAR(10) NOT NULL DEFAULT 'legacy';
+
 -- Migrasi aman untuk database lama agar kolom sensor hujan otomatis ditambahkan
 ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS rain_raw INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS rain_percent NUMERIC(5, 2) NOT NULL DEFAULT 0;
@@ -76,6 +79,9 @@ ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS rain_status VARCHAR(60) NOT
 
 CREATE INDEX IF NOT EXISTS idx_sensor_readings_device_time
   ON sensor_readings (device_id, recorded_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_sensor_readings_device_source_time
+  ON sensor_readings (device_id, is_simulated, recorded_at DESC, id DESC);
 
 CREATE INDEX IF NOT EXISTS idx_sensor_readings_time
   ON sensor_readings (recorded_at DESC);
@@ -110,7 +116,7 @@ CREATE TABLE IF NOT EXISTS system_settings (
   notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE,
   email_alerts_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   alert_email VARCHAR(180) DEFAULT '',
-  simulation_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  simulation_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   default_theme VARCHAR(16) NOT NULL DEFAULT 'light' CHECK (default_theme IN ('light', 'dark')),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

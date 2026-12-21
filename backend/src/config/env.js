@@ -23,10 +23,13 @@ export const env = {
   jwtRememberExpiresIn: process.env.JWT_REMEMBER_EXPIRES_IN || '7d',
   adminInitialName: process.env.ADMIN_INITIAL_NAME || 'Administrator WeatherSense',
   adminInitialUsername: process.env.ADMIN_INITIAL_USERNAME || 'admin',
-  adminInitialEmail: process.env.ADMIN_INITIAL_EMAIL || '',
-  adminInitialPassword: process.env.ADMIN_INITIAL_PASSWORD || '',
+  adminInitialEmail: process.env.ADMIN_INITIAL_EMAIL || 'admin@weathersense.local',
+  adminInitialPassword: process.env.ADMIN_INITIAL_PASSWORD || 'admin@123',
   deviceIngestKey: process.env.DEVICE_INGEST_KEY || '',
-  enableSimulator: String(process.env.ENABLE_SIMULATOR ?? 'true').toLowerCase() === 'true',
+  localMaxReadings: Math.max(3500, Number(process.env.LOCAL_MAX_READINGS) || 3500),
+  allowUnauthenticatedDevices: process.env.ALLOW_UNAUTHENTICATED_DEVICES === 'true',
+  deviceKeysJson: process.env.DEVICE_KEYS_JSON || '',
+  enableSimulator: String(process.env.ENABLE_SIMULATOR ?? 'false').toLowerCase() === 'true',
   simulationIntervalMs: Math.max(2000, Number(process.env.SIMULATION_INTERVAL_MS || 5000)),
 };
 

@@ -36,6 +36,9 @@ export function createApp() {
   });
 
   app.use('/api/auth/login', authLimiter);
+  const deviceLimiter = rateLimit({ windowMs: 60_000, max: 600, standardHeaders: true, legacyHeaders: false,
+    message: { success: false, message: 'Terlalu banyak request perangkat.' } });
+  app.use(['/api/devices/heartbeat', '/api/sensors/ingest'], deviceLimiter);
   app.use('/api', apiRoutes);
 
   app.use(notFoundHandler);

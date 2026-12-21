@@ -1,4 +1,3 @@
-import { env } from '../config/env.js';
 import { getRepository } from '../models/repository.js';
 import {
   classifyLight,
@@ -43,6 +42,7 @@ export async function getDashboardData(req, res, next) {
       latestReading = await repo.getLatestReading(activeDevice.id);
       const historyRes = await repo.getReadings({
         deviceId: activeDevice.id,
+        isSimulated: latestReading?.isSimulated ?? null,
         rangeHours: 6,
         limit: 40,
         order: 'ASC',
@@ -83,6 +83,7 @@ export async function getDashboardData(req, res, next) {
         alerts,
         isSimulated: Boolean(latestReading?.isSimulated),
         storageDriver: repo.driver,
+        sendIntervalSeconds: settings.sendIntervalSeconds,
         serverTime: new Date().toISOString(),
       },
     });
@@ -108,6 +109,7 @@ export async function getLiveMonitoringData(req, res, next) {
       latestReading = await repo.getLatestReading(activeDevice.id);
       const resData = await repo.getReadings({
         deviceId: activeDevice.id,
+        isSimulated: latestReading?.isSimulated ?? null,
         rangeHours,
         limit: 240,
         order: 'ASC',
@@ -145,7 +147,7 @@ export async function getHistoricalData(req, res, next) {
     const { deviceId, startDate, endDate, limit } = req.query;
 
     // Pembatasan akses backend: User/Publik hanya memperoleh ringkasan riwayat 24 jam terakhir (maks 50 baris)
-    const maxRows = isAdmin ? Math.min(2000, Number(limit) || 500) : 50;
+    const maxRows = isAdmin ? Math.max(1, Math.min(2000, Math.floor(Number(limit) || 500))) : 50;
     const now = new Date();
     const publicFloor = new Date(now.getTime() - 24 * 60 * 60 * 1000);
 
@@ -156,6 +158,7 @@ export async function getHistoricalData(req, res, next) {
       }
     }
 
+    if (effectiveStart && Number.isNaN(effectiveStart.getTime())) return res.status(400).json({ success: false, message: 'Tanggal awal tidak valid.' });
     let effectiveEnd = endDate ? new Date(endDate) : null;
     if (effectiveEnd && Number.isNaN(effectiveEnd.getTime())) {
       effectiveEnd = null;
@@ -164,7 +167,8 @@ export async function getHistoricalData(req, res, next) {
     let resolvedDeviceId = null;
     if (deviceId && deviceId !== 'all') {
       const dev = (await repo.getDeviceById(deviceId)) || (await repo.getDeviceByCode(deviceId));
-      resolvedDeviceId = dev?.id || deviceId;
+      if (!dev) return res.status(404).json({ success: false, message: 'Perangkat tidak ditemukan.' });
+      resolvedDeviceId = dev.id;
     }
 
     const result = await repo.getReadings({
@@ -202,7 +206,8 @@ export async function exportHistoricalCsv(req, res, next) {
     let resolvedDeviceId = null;
     if (deviceId && deviceId !== 'all') {
       const dev = (await repo.getDeviceById(deviceId)) || (await repo.getDeviceByCode(deviceId));
-      resolvedDeviceId = dev?.id || deviceId;
+      if (!dev) return res.status(404).json({ success: false, message: 'Perangkat tidak ditemukan.' });
+      resolvedDeviceId = dev.id;
     }
 
     const result = await repo.getReadings({
@@ -221,18 +226,20 @@ export async function exportHistoricalCsv(req, res, next) {
       'Lokasi Pemasangan',
       'Suhu (C)',
       'Kelembapan (%)',
-      'Intensitas Cahaya ADC (0-4095)',
-      'Cahaya Relatif (%)',
+      'Mode LDR',
+      'Kode Cahaya (0-4095; digital 0/4095)',
+      'Cahaya Relatif (%) - analog saja',
       'Kategori Cahaya',
       'Sensor Hujan ADC (0-4095)',
-      'Intensitas Hujan (%)',
+      'Kebasahan Pelat (%)',
       'Status Hujan',
       'Indikasi Kondisi Lingkungan',
       'Sumber Data',
     ];
 
     const escapeCsv = (v) => {
-      const str = String(v ?? '');
+      let str = String(v ?? '');
+      if (/^[=+@\-\t\r]/.test(str) && typeof v !== 'number') str = "'" + str;
       if (str.includes(',') || str.includes('"') || str.includes('\n')) {
         return `"${str.replace(/"/g, '""')}"`;
       }
@@ -250,8 +257,9 @@ export async function exportHistoricalCsv(req, res, next) {
           r.locationName,
           r.temperature,
           r.humidity,
+          r.lightMode || 'legacy',
           r.lightRaw,
-          r.lightPercent,
+          r.lightMode === 'analog' ? r.lightPercent : '',
           r.lightCategory,
           r.rainRaw ?? 0,
           r.rainPercent ?? 0,
@@ -290,6 +298,7 @@ export async function getEnvironmentAnalysis(req, res, next) {
     const latestReading = await repo.getLatestReading(activeDevice.id);
     const trendRes = await repo.getReadings({
       deviceId: activeDevice.id,
+      isSimulated: latestReading?.isSimulated ?? null,
       rangeHours: 12,
       limit: 96,
       order: 'ASC',
@@ -323,21 +332,14 @@ export async function getEnvironmentAnalysis(req, res, next) {
  */
 export async function ingestSensorData(req, res, next) {
   try {
-    if (env.deviceIngestKey) {
-      const providedKey = req.headers['x-device-key'];
-      if (providedKey !== env.deviceIngestKey) {
-        return res.status(401).json({
-          success: false,
-          message: 'Kunci perangkat (X-Device-Key) tidak valid.',
-        });
-      }
-    }
+
 
     const {
       device_id: deviceCode,
       temperature,
       humidity,
       light_raw: lightRaw,
+      light_mode: lightMode,
       rain_raw: rainRaw = 0,
     } = req.body;
     const repo = getRepository();
@@ -345,7 +347,7 @@ export async function ingestSensorData(req, res, next) {
     // Auto-discovery: ESP32 yang menyala & mengirim data otomatis terdeteksi & berstatus terhubung
     const { device, isNew } = await repo.upsertDiscoveredDevice({ deviceCode });
 
-    if (!device.isActive) {
+    if (!device.isActive || device.status === 'maintenance') {
       return res.status(403).json({
         success: false,
         message: `Perangkat "${deviceCode}" sedang dinonaktifkan oleh Admin.`,
@@ -353,14 +355,14 @@ export async function ingestSensorData(req, res, next) {
     }
 
     const settings = await repo.getSettings();
-    const { lightPercent, lightCategory } = classifyLight(lightRaw, settings);
+    const { lightPercent, lightCategory } = classifyLight(lightRaw, settings, lightMode);
     const { rainPercent, rainStatus, isRaining } = classifyRain(rainRaw, settings);
     const environmentCondition = classifyEnvironmentPoint(
       temperature,
       humidity,
       lightRaw,
       settings,
-      rainRaw
+      rainRaw, lightMode
     );
 
     markRealDeviceIngest(device.id);
@@ -369,6 +371,7 @@ export async function ingestSensorData(req, res, next) {
       deviceId: device.id,
       temperature: Number(temperature),
       humidity: Number(humidity),
+      lightMode,
       lightRaw: Math.round(Number(lightRaw)),
       lightPercent,
       lightCategory,
@@ -395,6 +398,7 @@ export async function ingestSensorData(req, res, next) {
 
     const recentRes = await repo.getReadings({
       deviceId: device.id,
+      isSimulated: false,
       rangeHours: 2,
       limit: 40,
       order: 'ASC',
@@ -411,10 +415,8 @@ export async function ingestSensorData(req, res, next) {
         analysis,
         alerts,
       });
-      if (isNew) {
-        io.emit('device:updated', { action: 'discovered', device });
-      }
     }
+    if (io && isNew) io.emit('device:updated', { action: 'discovered', device });
 
     // Respons HTTP dikirim secepat mungkin ke ESP32
     res.status(201).json({

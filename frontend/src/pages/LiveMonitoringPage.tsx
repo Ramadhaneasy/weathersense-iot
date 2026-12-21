@@ -70,9 +70,10 @@ export const LiveMonitoringPage: React.FC = () => {
       setData((prev) => {
         if (!prev?.device) return prev;
         if (payload.reading.deviceId !== prev.device.id) return prev;
+        if (payload.reading.isSimulated && prev.latestReading && !prev.latestReading.isSimulated) return prev;
 
         const cutoff = Date.now() - rangeHours * 3600 * 1000;
-        const filtered = [...prev.readings, payload.reading]
+        const filtered = [...prev.readings.filter(r => r.isSimulated === payload.reading.isSimulated), payload.reading]
           .filter((r) => new Date(r.recordedAt).getTime() >= cutoff)
           .slice(-260);
 
@@ -238,7 +239,7 @@ export const LiveMonitoringPage: React.FC = () => {
             <div className="flex items-center gap-3">
               <SensorIconBadge kind="light" lightRaw={latest?.lightRaw} size="sm" />
               <div>
-                <p className="text-xs font-semibold text-muted-glass">Intensitas Cahaya (LDR)</p>
+                <p className="text-xs font-semibold text-muted-glass">Kondisi Cahaya (LDR)</p>
                 <p className="text-[11px] text-slate-500">
                   {latest?.lightCategory || '—'} • Skala 0–4.095
                 </p>
@@ -247,9 +248,9 @@ export const LiveMonitoringPage: React.FC = () => {
             <Activity className="h-4 w-4 text-violet-400" />
           </div>
           <p className="heading-navy mt-3 text-3xl font-light tabular-nums">
-            {formatIntegerID(latest?.lightRaw)}{' '}
+            {latest?.lightMode === 'digital' ? latest.lightCategory : formatIntegerID(latest?.lightRaw)}{' '}
             <span className="text-sm font-semibold text-violet-600">
-              ADC ({formatNumberID(latest?.lightPercent, 0)}%)
+              {latest?.lightMode === 'digital' ? 'DO' : latest?.lightMode === 'analog' ? 'ADC relatif' : 'kode lama'}
             </span>
           </p>
         </GlassCard>
@@ -308,14 +309,14 @@ export const LiveMonitoringPage: React.FC = () => {
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="heading-navy text-sm sm:text-base">
-                Grafik Intensitas Cahaya (LDR ADC)
+                Grafik Kondisi Cahaya (LDR)
               </h2>
               <p className="text-xs text-muted-glass">
-                Nilai mentah ADC 12-bit ESP32 (0–4.095) • {rangeHours} jam terakhir
+                Kode digital 0 = gelap, 4095 = terang; mode analog = ADC relatif • {rangeHours} jam terakhir
               </p>
             </div>
             <span className="rounded-full border border-violet-300/35 bg-violet-500/20 px-3 py-0.5 text-xs font-bold text-violet-700">
-              {formatIntegerID(latest?.lightRaw)} ADC • {latest?.lightCategory || '—'}
+              {latest?.lightCategory || '—'} • {latest?.lightCategory || '—'}
             </span>
           </div>
           <SingleSensorChart readings={data.readings} metric="lightRaw" height={225} />
@@ -328,7 +329,7 @@ export const LiveMonitoringPage: React.FC = () => {
                 Grafik Deteksi Tetesan Hujan (Raindrop MH-RD)
               </h2>
               <p className="text-xs text-muted-glass">
-                Skala 0 (Kering) – 4.095 (Hujan Deras) • {rangeHours} jam terakhir
+                Skala kebasahan 0 (kering) – 4.095 (sangat basah) • {rangeHours} jam terakhir
               </p>
             </div>
             <span className="rounded-full border border-cyan-300/35 bg-cyan-500/20 px-3 py-0.5 text-xs font-bold text-cyan-700">

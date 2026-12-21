@@ -51,7 +51,7 @@ export const WeatherAlertBanner: React.FC<WeatherAlertBannerProps> = ({
                       isRaining ? 'bg-cyan-300' : 'bg-amber-300'
                     }`}
                   />
-                  {isRaining ? 'Peringatan Hujan Aktif' : 'Peringatan Ambang Batas Sensor'}
+                  {isRaining ? 'Peringatan Pelat Sensor Basah' : 'Peringatan Ambang Batas Sensor'}
                 </span>
                 {locationName && (
                   <span className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-medium text-white/85">

@@ -1,3 +1,4 @@
+import { validateDeviceAuthConfig } from './middleware/deviceAuthMiddleware.js';
 import http from 'http';
 import { Server as SocketIOServer } from 'socket.io';
 import { env } from './config/env.js';
@@ -9,6 +10,7 @@ import { closePool } from './config/database.js';
 import { flushSimulationStoreSync } from './models/simulationRepository.js';
 
 async function bootstrap() {
+  validateDeviceAuthConfig();
   await initializeRepository();
 
   const app = createApp();

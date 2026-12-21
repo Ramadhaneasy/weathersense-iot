@@ -91,7 +91,7 @@ export const DeviceDetailPage: React.FC = () => {
   return (
     <div className="space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <Link to="/admin/devices" className="glass-btn-secondary !py-1.5 text-xs">
+        <Link to="/admin/locations" className="glass-btn-secondary !py-1.5 text-xs">
           <ArrowLeft className="h-3.5 w-3.5" />
           Kembali ke Manajemen Lokasi &amp; ESP32
         </Link>
@@ -254,7 +254,7 @@ export const DeviceDetailPage: React.FC = () => {
                   <span className="text-xs font-semibold text-violet-600">Cahaya</span>
                 </div>
                 <p className="heading-navy mt-2 text-xl tabular-nums">
-                  {formatIntegerID(latestReading?.lightRaw)}
+                  {latestReading?.lightMode === 'digital' ? latestReading.lightCategory : formatIntegerID(latestReading?.lightRaw)}
                 </p>
                 <p className="mt-0.5 text-[11px] text-muted-glass">
                   {latestReading?.lightCategory || '—'}

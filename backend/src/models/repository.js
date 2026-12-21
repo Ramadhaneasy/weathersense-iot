@@ -7,6 +7,7 @@ let activeRepo = null;
 let dbConnected = false;
 
 export async function initializeRepository() {
+  if (env.nodeEnv === 'production' && env.storageMode !== 'postgres') throw new Error('Production wajib menggunakan STORAGE_MODE=postgres.');
   if (env.storageMode === 'simulation') {
     await initSimulationStore();
     activeRepo = simulationRepository;

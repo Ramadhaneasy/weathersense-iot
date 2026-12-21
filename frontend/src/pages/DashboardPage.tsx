@@ -56,10 +56,11 @@ export const DashboardPage: React.FC<{ mode?: 'public' | 'admin' }> = ({ mode = 
       setData((prev) => {
         if (!prev?.activeDevice) return prev;
         if (payload.reading.deviceId !== prev.activeDevice.id) return prev;
+        if (payload.reading.isSimulated && prev.latestReading && !prev.latestReading.isSimulated) return prev;
 
         const last = prev.recentReadings[prev.recentReadings.length - 1];
         const nextRecent =
-          last && String(last.id) === String(payload.reading.id)
+          prev.isSimulated !== payload.reading.isSimulated ? [payload.reading] : last && String(last.id) === String(payload.reading.id)
             ? prev.recentReadings
             : [...prev.recentReadings, payload.reading].slice(-45);
 
@@ -98,6 +99,11 @@ export const DashboardPage: React.FC<{ mode?: 'public' | 'admin' }> = ({ mode = 
     onSensorUpdate: handleSocketSensorUpdate,
     onDeviceUpdated: handleDeviceUpdated,
   });
+
+  useEffect(() => {
+    const timer = window.setInterval(() => fetchDashboard(selectedDeviceId), 30_000);
+    return () => window.clearInterval(timer);
+  }, [fetchDashboard, selectedDeviceId]);
 
   if (loading) return <LoadingState message="Memuat data lingkungan WeatherSense..." />;
   if (error) return <ErrorState message={error} onRetry={() => fetchDashboard(selectedDeviceId)} />;

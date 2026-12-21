@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Cpu,
@@ -224,7 +225,7 @@ export const DeviceManagementPage: React.FC = () => {
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
                   <div className="min-w-0">
-                    <p className="truncate font-mono font-bold text-white">{dev.deviceCode}</p>
+                    <Link to={`/admin/devices/${dev.id}`} className="block truncate font-mono font-bold text-white hover:underline">{dev.deviceCode}</Link>
                     <p className="truncate text-[11px] text-white/70">
                       {dev.locationName
                         ? `Lokasi: ${dev.locationName}`

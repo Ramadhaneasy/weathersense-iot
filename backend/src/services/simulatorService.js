@@ -1,3 +1,4 @@
+import { env } from '../config/env.js';
 import { getRepository } from '../models/repository.js';
 import {
   classifyLight,
@@ -7,6 +8,7 @@ import {
 } from './analysisService.js';
 
 let timerHandle = null;
+let tickRunning = false;
 let ioRef = null;
 const lastRealIngestAt = new Map();
 
@@ -30,8 +32,10 @@ export async function seedInitialSimulationForDevice(deviceId, io = ioRef) {
   try {
     const repo = getRepository();
     const settings = await repo.getSettings();
-    if (!settings.simulationEnabled) return;
+    if (!env.enableSimulator || !settings.simulationEnabled) return;
 
+    const device = await repo.getDeviceById(deviceId);
+    if (!device || device.lastSeenAt) return;
     const existing = await repo.getLatestReading(deviceId);
     if (existing) return;
 
@@ -71,6 +75,7 @@ export async function seedInitialSimulationForDevice(deviceId, io = ioRef) {
         deviceId,
         temperature,
         humidity,
+        lightMode: 'analog',
         lightRaw,
         lightPercent,
         lightCategory,
@@ -83,7 +88,7 @@ export async function seedInitialSimulationForDevice(deviceId, io = ioRef) {
       });
     }
 
-    await repo.touchDeviceSeen(deviceId, 'online');
+
 
     if (io && lastInserted) {
       const recentRes = await repo.getReadings({ deviceId, rangeHours: 2, limit: 40, order: 'ASC' });
@@ -100,10 +105,12 @@ export async function seedInitialSimulationForDevice(deviceId, io = ioRef) {
 }
 
 async function generateSimulatedTick() {
+  if (tickRunning) return;
+  tickRunning = true;
   try {
     const repo = getRepository();
     const settings = await repo.getSettings();
-    if (!settings.simulationEnabled) return;
+    if (!env.enableSimulator || !settings.simulationEnabled) return;
 
     // Hanya jalankan simulasi pada ESP32 yang SUDAH dipasang oleh Admin ke lokasi aktif
     const assignedDevices = await repo.listDevices({
@@ -118,9 +125,10 @@ async function generateSimulatedTick() {
     const solarWave = Math.max(0, Math.sin(((hour - 6) / 12) * Math.PI));
 
     for (const dev of activeDevices) {
-      if (isDeviceReceivingRealData(dev.id)) continue;
+      if (dev.lastSeenAt || isDeviceReceivingRealData(dev.id)) continue;
 
       const latest = await repo.getLatestReading(dev.id);
+      if (latest && !latest.isSimulated) continue;
       const baseTemp = latest ? latest.temperature : 26.5 + solarWave * 4.5;
       const baseHum = latest ? latest.humidity : 76 - solarWave * 15;
       const baseLight = latest ? latest.lightRaw : Math.round(350 + solarWave * 2800);
@@ -171,10 +179,12 @@ async function generateSimulatedTick() {
         rainRaw
       );
 
+      if ((await repo.getDeviceById(dev.id))?.lastSeenAt || isDeviceReceivingRealData(dev.id)) continue;
       const inserted = await repo.insertReading({
         deviceId: dev.id,
         temperature,
         humidity,
+        lightMode: 'analog',
         lightRaw,
         lightPercent,
         lightCategory,
@@ -185,7 +195,7 @@ async function generateSimulatedTick() {
         isSimulated: true,
       });
 
-      await repo.touchDeviceSeen(dev.id, 'online');
+
 
       const alerts = [];
       if (isRaining && settings.rainAlertEnabled !== false) {
@@ -201,7 +211,7 @@ async function generateSimulatedTick() {
       const recentRes = await repo.getReadings({ deviceId: dev.id, rangeHours: 2, limit: 40, order: 'ASC' });
       const analysis = analyzeEnvironment(inserted, recentRes.readings, settings);
 
-      if (ioRef) {
+      if (ioRef && !(await repo.getDeviceById(dev.id))?.lastSeenAt && !isDeviceReceivingRealData(dev.id)) {
         ioRef.emit('sensor:update', {
           reading: inserted,
           device: await repo.getDeviceById(dev.id),
@@ -212,7 +222,7 @@ async function generateSimulatedTick() {
     }
   } catch (err) {
     console.error('[Simulator] Gagal memproses tick simulasi:', err.message);
-  }
+  } finally { tickRunning = false; }
 }
 
 export async function startSimulator(io) {
@@ -228,12 +238,12 @@ export async function restartSimulatorSchedule() {
 
   const repo = getRepository();
   const settings = await repo.getSettings();
-  if (!settings.simulationEnabled) {
+  if (!env.enableSimulator || !settings.simulationEnabled) {
     console.log('[Simulator] Mode simulasi dinonaktifkan melalui pengaturan sistem.');
     return;
   }
 
-  const intervalMs = Math.max(3000, Number(settings.sendIntervalSeconds || 5) * 1000);
+  const intervalMs = Math.max(3000, env.simulationIntervalMs, Number(settings.sendIntervalSeconds || 5) * 1000);
   timerHandle = setInterval(generateSimulatedTick, intervalMs);
   console.log(
     `[Simulator] Generator data simulasi siaga setiap ${intervalMs / 1000} detik (hanya aktif untuk lokasi yang sudah dipilih Admin).`

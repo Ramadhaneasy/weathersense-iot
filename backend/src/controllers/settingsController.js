@@ -1,3 +1,4 @@
+import { env } from '../config/env.js';
 import { getRepository, isDatabaseConnected } from '../models/repository.js';
 import { restartSimulatorSchedule } from '../services/simulatorService.js';
 
@@ -15,7 +16,7 @@ export async function getAdminSettings(_req, res, next) {
           version: '1.0.0',
           storageDriver: repo.driver,
           databaseConnected: isDatabaseConnected(),
-          simulationActive: settings.simulationEnabled,
+          simulationActive: env.enableSimulator && settings.simulationEnabled,
           activeDevices: metrics.activeDevices,
           totalDevices: metrics.totalDevices,
           totalReadings: metrics.totalReadings,

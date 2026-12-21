@@ -170,7 +170,7 @@ export const SettingsPage: React.FC = () => {
       showToast(
         'error',
         'Ambang Hujan Tidak Valid',
-        'Batas gerimis (ADC) harus lebih kecil dari batas hujan deras.'
+        'Batas basah ringan harus lebih kecil dari batas sangat basah.'
       );
       return;
     }
@@ -406,7 +406,7 @@ export const SettingsPage: React.FC = () => {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-navy-800 dark:text-slate-300">
-                  Batas Gelap LDR (ADC)
+                  Batas Gelap LDR (analog saja)
                 </label>
                 <input
                   type="number"
@@ -421,7 +421,7 @@ export const SettingsPage: React.FC = () => {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-navy-800 dark:text-slate-300">
-                  Batas Terang LDR (ADC)
+                  Batas Terang LDR (analog saja)
                 </label>
                 <input
                   type="number"
@@ -439,7 +439,7 @@ export const SettingsPage: React.FC = () => {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-navy-800 dark:text-slate-300">
-                  Batas Gerimis Raindrop (ADC)
+                  Batas Basah Ringan Raindrop (ADC)
                 </label>
                 <input
                   type="number"
@@ -454,7 +454,7 @@ export const SettingsPage: React.FC = () => {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-navy-800 dark:text-slate-300">
-                  Batas Hujan Deras (ADC)
+                  Batas Sangat Basah (ADC)
                 </label>
                 <input
                   type="number"
@@ -486,11 +486,12 @@ export const SettingsPage: React.FC = () => {
                     <div className="rounded-xl bg-white/15 px-2.5 py-2">
                       <p className="text-[10px] text-muted-glass">LDR Saat Ini</p>
                       <p className="font-mono text-sm font-bold text-violet-600">
-                        {formatIntegerID(liveReading.lightRaw)} ADC
+                        {liveReading.lightMode === 'digital' ? liveReading.lightCategory : `${formatIntegerID(liveReading.lightRaw)} kode`}
                       </p>
                       <div className="mt-1.5 flex flex-wrap gap-1">
                         <button
                           type="button"
+                          disabled={liveReading.lightMode !== 'analog'}
                           onClick={() =>
                             setSettings({
                               ...settings,
@@ -503,6 +504,7 @@ export const SettingsPage: React.FC = () => {
                         </button>
                         <button
                           type="button"
+                          disabled={liveReading.lightMode !== 'analog'}
                           onClick={() =>
                             setSettings({
                               ...settings,
@@ -535,7 +537,7 @@ export const SettingsPage: React.FC = () => {
                           }
                           className="rounded-md bg-white/20 px-1.5 py-0.5 text-[10px] font-semibold hover:bg-white/30"
                         >
-                          Set Gerimis
+                          Set Basah Ringan
                         </button>
                         <button
                           type="button"
@@ -644,7 +646,7 @@ export const SettingsPage: React.FC = () => {
                     Peringatan Hujan Real-Time (Raindrop)
                   </p>
                   <p className="text-[11px] text-muted-glass">
-                    Tampilkan banner peringatan di dashboard dan catat log ketika gerimis/hujan terdeteksi.
+                    Tampilkan banner dan catat log ketika kebasahan pelat melewati ambang.
                   </p>
                 </div>
                 <input
@@ -663,7 +665,7 @@ export const SettingsPage: React.FC = () => {
                     Peringatan Email (Opsional)
                   </p>
                   <p className="text-[11px] text-muted-glass">
-                    Simpan preferensi alamat email penerima notifikasi sistem.
+                    Hanya menyimpan preferensi alamat email. Pengiriman SMTP belum diimplementasikan.
                   </p>
                 </div>
                 <input
@@ -697,7 +699,7 @@ export const SettingsPage: React.FC = () => {
                     Generator Data Simulasi Pengembangan
                   </p>
                   <p className="text-[11px] text-muted-glass">
-                    Menghasilkan data berlabel &quot;Data Simulasi&quot; saat ESP32 belum mengirim data.
+                    Hanya untuk perangkat demo tanpa riwayat koneksi fisik. Membutuhkan ENABLE_SIMULATOR=true di server.
                   </p>
                 </div>
                 <input

@@ -1,3 +1,6 @@
+import { evaluateMamdani, classifyScore } from './fuzzy/mamdaniService.js';
+import { OUTPUT_LABELS } from './fuzzy/membershipFunctions.js';
+
 /**
  * Algoritma Analisis Kondisi Lingkungan Internal WeatherSense
  * Murni mengolah data 3 sensor lokal:
@@ -10,11 +13,12 @@
 export const MAX_ADC = 4095;
 
 export const INTERNAL_ANALYSIS_DISCLAIMER =
-  'Hasil analisis ini adalah indikasi kondisi lingkungan lokal yang dihitung oleh algoritma internal dari 3 sensor fisik ESP32: DHT11 (suhu & kelembapan), LDR (intensitas cahaya relatif ADC), dan Raindrop MH-RD (deteksi tetesan hujan ADC). Sistem bekerja mandiri tanpa Weather API eksternal sehingga bukan prakiraan cuaca meteorologis resmi.';
+  'Hasil analisis ini adalah indikasi kondisi lingkungan lokal yang dihitung oleh algoritma internal dari 3 sensor fisik ESP32: DHT11 (suhu & kelembapan), LDR (intensitas cahaya relatif ADC), dan Raindrop MH-RD (deteksi tetesan hujan ADC). Sistem bekerja mandiri tanpa Weather API eksternal sehingga bukan prakiraan cuaca meteorologis resmi. LDR digital hanya terang/gelap; Raindrop mengukur kebasahan pelat, bukan curah hujan atau hujan aktif. Indeks Fuzzy Mamdani adalah indikator eksperimental kenyamanan lingkungan berbasis aturan, bukan pengukuran kenyamanan termal tervalidasi.';
 
-export function classifyLight(lightRaw, thresholds = { lightDarkThreshold: 900, lightBrightThreshold: 2800 }) {
+export function classifyLight(lightRaw, thresholds = { lightDarkThreshold: 900, lightBrightThreshold: 2800 }, lightMode = 'legacy') {
   const clamped = Math.max(0, Math.min(MAX_ADC, Math.round(Number(lightRaw) || 0)));
   const lightPercent = Number(((clamped / MAX_ADC) * 100).toFixed(1));
+  if (lightMode === 'digital') return { lightRaw: clamped, lightPercent, lightCategory: clamped === MAX_ADC ? 'Terang' : 'Gelap' };
 
   const darkTh = Number(thresholds?.lightDarkThreshold ?? 900);
   const brightTh = Number(thresholds?.lightBrightThreshold ?? 2800);
@@ -56,7 +60,7 @@ export function classifyRain(
 
   const drizzleTh = Number(thresholds?.rainDrizzleThreshold ?? 900);
   const heavyTh = Number(thresholds?.rainHeavyThreshold ?? 2600);
-  const dewTh = Math.max(200, Math.round(drizzleTh * 0.55));
+  const dewTh = Math.max(0, Math.round(drizzleTh * 0.55));
   const moderateTh = Math.round(drizzleTh + (heavyTh - drizzleTh) * 0.5);
 
   let rainStatus = 'Kering';
@@ -69,13 +73,13 @@ export function classifyRain(
     rainStatus = 'Lembap / Embun';
     isRaining = false;
   } else if (clamped < moderateTh) {
-    rainStatus = 'Gerimis';
+    rainStatus = 'Basah Ringan';
     isRaining = true;
   } else if (clamped < heavyTh) {
-    rainStatus = 'Hujan Sedang';
+    rainStatus = 'Basah Sedang';
     isRaining = true;
   } else {
-    rainStatus = 'Hujan Deras';
+    rainStatus = 'Sangat Basah';
     isRaining = true;
   }
 
@@ -107,21 +111,27 @@ export function computeComfortIndex(temperature, humidity) {
   return Math.max(10, Math.min(100, Math.round(100 - tempPenalty - humPenalty)));
 }
 
-export function classifyEnvironmentPoint(temperature, humidity, lightRaw, thresholds, rainRaw = 0) {
-  const { lightCategory } = classifyLight(lightRaw, thresholds);
+export function classifyEnvironmentPoint(temperature, humidity, lightRaw, thresholds, rainRaw = 0, lightMode = 'legacy') {
+  const { lightCategory } = classifyLight(lightRaw, thresholds, lightMode);
   const { rainStatus, isRaining } = classifyRain(rainRaw, thresholds);
   const darkTh = Number(thresholds?.lightDarkThreshold ?? 900);
   const brightTh = Number(thresholds?.lightBrightThreshold ?? 2800);
 
+  if (lightMode === 'digital') {
+    const lightLabel = lightRaw === MAX_ADC ? 'Terang' : 'Gelap';
+    if (isRaining) return `Pelat basah & ${lightLabel.toLowerCase()}`;
+    return `${lightLabel} & ${temperature >= 33 ? 'panas' : humidity >= 85 ? 'lembap' : 'suhu terpantau'}`;
+  }
+
   // Prioritas 1: Deteksi langsung dari sensor hujan Raindrop MH-RD
   if (isRaining) {
-    if (rainStatus === 'Hujan Deras') {
-      return lightRaw < darkTh * 0.65 ? 'Hujan Deras Malam Hari' : 'Hujan Deras & Lembap';
+    if (rainStatus === 'Sangat Basah') {
+      return lightRaw < darkTh * 0.65 ? 'Pelat Sangat Basah & Gelap' : 'Pelat Sangat Basah';
     }
-    if (rainStatus === 'Hujan Sedang') {
-      return lightRaw < darkTh * 0.65 ? 'Hujan Sedang Malam Hari' : 'Hujan Sedang & Mendung';
+    if (rainStatus === 'Basah Sedang') {
+      return lightRaw < darkTh * 0.65 ? 'Pelat Basah Sedang & Gelap' : 'Pelat Basah Sedang';
     }
-    return lightRaw < darkTh * 0.65 ? 'Gerimis Malam Hari' : 'Gerimis & Teduh';
+    return lightRaw < darkTh * 0.65 ? 'Pelat Basah Ringan & Gelap' : 'Pelat Basah Ringan';
   }
 
   if (lightRaw < darkTh * 0.65) {
@@ -166,13 +176,21 @@ export function analyzeEnvironment(latestReading, recentReadings = [], threshold
   const hum = Number(latestReading.humidity);
   const light = Number(latestReading.lightRaw);
   const rain = Number(latestReading.rainRaw ?? 0);
-  const { lightPercent, lightCategory } = classifyLight(light, thresholds);
+  const { lightPercent, lightCategory } = classifyLight(light, thresholds, latestReading.lightMode);
   const { rainPercent, rainStatus, isRaining } = classifyRain(rain, thresholds);
   const dewPointApprox = estimateDewPoint(temp, hum);
-  const comfortIndex = computeComfortIndex(temp, hum);
+  const ruleBasedComfortIndex = computeComfortIndex(temp, hum);
+  const fuzzy = evaluateMamdani(latestReading, thresholds);
+  const comfortIndex = fuzzy?.score ?? ruleBasedComfortIndex;
+  const comfortMethod = fuzzy ? 'Fuzzy Mamdani' : 'Rule-Based';
+  const ruleBased = {
+    method: 'Rule-Based',
+    score: ruleBasedComfortIndex,
+    label: OUTPUT_LABELS[classifyScore(ruleBasedComfortIndex)] || 'Tidak tersedia',
+  };
 
   // Hitung delta perubahan dibandingkan pembacaan sebelumnya dalam jendela ~60 menit
-  const sorted = [...recentReadings].sort(
+  const sorted = recentReadings.filter(r => Boolean(r.isSimulated) === Boolean(latestReading.isSimulated) && (r.lightMode || 'legacy') === (latestReading.lightMode || 'legacy') && new Date(r.recordedAt) <= new Date(latestReading.recordedAt)).sort(
     (a, b) => new Date(a.recordedAt).getTime() - new Date(b.recordedAt).getTime()
   );
 
@@ -186,8 +204,8 @@ export function analyzeEnvironment(latestReading, recentReadings = [], threshold
   const deltaLight = Math.round(light - Number(baseline.lightRaw));
   const deltaRain = Math.round(rain - Number(baseline.rainRaw ?? 0));
   const windowMinutes = Math.max(
-    1,
-    Math.round((latestTs - new Date(baseline.recordedAt).getTime()) / 60000) || 1
+    0,
+    Math.round((latestTs - new Date(baseline.recordedAt).getTime()) / 60000) || 0
   );
 
   const trends = {
@@ -197,7 +215,7 @@ export function analyzeEnvironment(latestReading, recentReadings = [], threshold
     rain: deltaRain >= 180 ? 'meningkat' : deltaRain <= -180 ? 'menurun' : 'stabil',
   };
 
-  const condition = classifyEnvironmentPoint(temp, hum, light, thresholds, rain);
+  const condition = classifyEnvironmentPoint(temp, hum, light, thresholds, rain, latestReading.lightMode);
 
   let level = 'optimal';
   if (isRaining) {
@@ -219,20 +237,26 @@ export function analyzeEnvironment(latestReading, recentReadings = [], threshold
   const explanation = [
     `Suhu terukur ${temp.toFixed(1)}°C dengan tren ${trends.temperature} (${deltaTemp >= 0 ? '+' : ''}${deltaTemp.toFixed(1)}°C dalam ${windowMinutes} menit terakhir).`,
     `Kelembapan relatif berada pada ${hum.toFixed(1)}% dengan perkiraan titik embun ${dewPointApprox}°C dan tren ${trends.humidity} (${deltaHum >= 0 ? '+' : ''}${deltaHum.toFixed(1)}%).`,
-    `Intensitas cahaya relatif dari ADC LDR sebesar ${light.toLocaleString('id-ID')} / 4.095 (${lightPercent}% — ${lightCategory}), dengan perubahan ${deltaLight >= 0 ? '+' : ''}${deltaLight} ADC.`,
+    latestReading.lightMode === 'digital' ? `LDR digital: ${lightCategory}. Hanya status terang/gelap, bukan intensitas.` : `Pencahayaan ${lightCategory}, nilai ${light} (${latestReading.lightMode === 'analog' ? 'ADC relatif' : 'kode lama, mode belum diketahui'}).`,
     `Sensor hujan Raindrop MH-RD membaca ${rain.toLocaleString('id-ID')} / 4.095 ADC (${rainPercent}% — ${rainStatus}), tren ${trends.rain}.`,
   ];
+
+  if (fuzzy) {
+    explanation.push(`Fuzzy Mamdani (${fuzzy.modelVersion}): ${fuzzy.activeRuleCount} dari ${fuzzy.ruleCount} aturan aktif; centroid ${fuzzy.score}/100 (${fuzzy.label}). Pembanding Rule-Based: ${ruleBased.score}/100. LDR hanya konteks, bukan pengukur intensitas atau kenyamanan.`);
+  } else {
+    explanation.push('Fuzzy Mamdani belum dapat dihitung dari data sensor ini; indeks menggunakan Rule-Based sebagai fallback.');
+  }
 
   // Tambahkan deteksi transisi lingkungan berbasis kombinasi tren
   if (isRaining) {
     explanation.push(
-      `Sensor Raindrop mendeteksi tetesan air aktif (${rainStatus}). Pastikan perangkat elektronik terlindung di dalam casing kedap air sementara pelat sensor tetap terbuka.`
+      `Sensor Raindrop mendeteksi kebasahan pelat (${rainStatus}). Pastikan perangkat elektronik terlindung di dalam casing kedap air sementara pelat sensor tetap terbuka.`
     );
-  } else if (trends.light === 'menurun' && trends.humidity === 'naik' && trends.temperature === 'turun') {
+  } else if (latestReading.lightMode === 'analog' && trends.light === 'menurun' && trends.humidity === 'naik' && trends.temperature === 'turun') {
     explanation.push(
       'Kombinasi penurunan intensitas cahaya dan suhu disertai kenaikan kelembapan mengindikasikan area sekitar semakin teduh/berawan atau berpotensi hujan.'
     );
-  } else if (trends.light === 'meningkat' && trends.temperature === 'naik' && trends.humidity === 'turun') {
+  } else if (latestReading.lightMode === 'analog' && trends.light === 'meningkat' && trends.temperature === 'naik' && trends.humidity === 'turun') {
     explanation.push(
       'Peningkatan intensitas cahaya dan suhu disertai penurunan kelembapan menunjukkan paparan pencahayaan lingkungan yang semakin kuat.'
     );
@@ -243,12 +267,12 @@ export function analyzeEnvironment(latestReading, recentReadings = [], threshold
   }
 
   const recommendations = [];
-  if (rainStatus === 'Hujan Deras') {
-    recommendations.push('Hujan deras terdeteksi — siapkan payung/jas hujan dan amankan barang atau jemuran di area terbuka.');
-  } else if (rainStatus === 'Hujan Sedang') {
-    recommendations.push('Hujan sedang berlangsung — kurangi aktivitas luar ruangan dan pantau kelembapan sekitar perangkat.');
-  } else if (rainStatus === 'Gerimis') {
-    recommendations.push('Gerimis ringan terdeteksi pada pelat sensor hujan — waspadai potensi peningkatan intensitas hujan.');
+  if (rainStatus === 'Sangat Basah') {
+    recommendations.push('Pelat sangat basah; cek kondisi sekitar untuk memastikan apakah hujan masih berlangsung.');
+  } else if (rainStatus === 'Basah Sedang') {
+    recommendations.push('Pelat basah sedang; pantau kondisi sekitar.');
+  } else if (rainStatus === 'Basah Ringan') {
+    recommendations.push('Pelat mulai basah; air dapat berasal dari hujan atau sumber lain.');
   }
 
   if (temp >= Number(thresholds?.tempMaxThreshold ?? 34)) {
@@ -268,8 +292,8 @@ export function analyzeEnvironment(latestReading, recentReadings = [], threshold
   }
 
   const summary = isRaining
-    ? `Terdeteksi ${rainStatus.toLowerCase()} (${rainPercent}%) dengan kondisi "${condition}" dan kenyamanan termal ${comfortIndex}/100.`
-    : `Indikasi lingkungan saat ini adalah "${condition}" dengan status sensor hujan ${rainStatus.toLowerCase()} dan kenyamanan termal ${comfortIndex}/100 (${lightCategory.toLowerCase()}).`;
+    ? `Terdeteksi ${rainStatus.toLowerCase()} (${rainPercent}%) dengan kondisi "${condition}" dan indeks lingkungan ${comfortIndex}/100 (${comfortMethod}).`
+    : `Indikasi lingkungan saat ini adalah "${condition}" dengan status sensor hujan ${rainStatus.toLowerCase()} dan indeks lingkungan ${comfortIndex}/100 (${comfortMethod}) (${lightCategory.toLowerCase()}).`;
 
   return {
     condition,
@@ -279,6 +303,9 @@ export function analyzeEnvironment(latestReading, recentReadings = [], threshold
     recommendations,
     disclaimer: INTERNAL_ANALYSIS_DISCLAIMER,
     comfortIndex,
+    comfortMethod,
+    fuzzy,
+    ruleBased,
     dewPointApprox,
     lightLevelLabel: lightCategory,
     lightPercent,
@@ -296,4 +323,9 @@ export function analyzeEnvironment(latestReading, recentReadings = [], threshold
     evaluatedAt: latestReading.recordedAt,
     isSimulated: Boolean(latestReading.isSimulated),
   };
+}
+
+// Kompatibilitas label lama tanpa menulis ulang riwayat asli.
+export function normalizeRainLabel(label) {
+  return ({ 'Gerimis': 'Basah Ringan', 'Hujan Sedang': 'Basah Sedang', 'Hujan Deras': 'Sangat Basah' })[label] || label || 'Kering';
 }

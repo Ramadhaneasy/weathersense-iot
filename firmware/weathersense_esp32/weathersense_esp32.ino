@@ -25,20 +25,11 @@
 
 // ===================== KONFIGURASI PENGGUNA =====================
 // Wi-Fi 2.4 GHz (Open / tanpa password -> biarkan WIFI_PASSWORD kosong "")
-const char* WIFI_SSID     = "STTP-2G";
-const char* WIFI_PASSWORD = "";
-
-// Alamat IPv4 lokal laptop pada Wi-Fi STTP-2G (170.180.82.161)
-const char* SERVER_BASE_URL  = "http://170.180.82.161:5000/api";
-const char* SERVER_ENDPOINT  = "http://170.180.82.161:5000/api/sensors/ingest";
-const char* HEARTBEAT_URL    = "http://170.180.82.161:5000/api/devices/heartbeat";
-
-// Identitas unik ESP32 ini (otomatis terdeteksi di Manajemen Lokasi Admin saat terhubung)
-const char* DEVICE_ID = "WEATHER-001";
-
-// Opsional: isi jika DEVICE_INGEST_KEY diaktifkan pada backend/.env
-const char* DEVICE_INGEST_KEY = "";
-
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
+#error "Salin secrets.example.h ke secrets.h dan isi konfigurasi perangkat."
+#endif
 // ===================== KONFIGURASI PIN GPIO =====================
 #define DHT_PIN      4    // Label P4  — DHT11 DATA (Digital 1-Wire)
 #define DHT_TYPE     DHT11
@@ -53,8 +44,8 @@ const char* DEVICE_INGEST_KEY = "";
 // true  = Modul LDR 3-pin (hanya punya VCC, GND, DO — tanpa AO) -> LOW=Terang, HIGH=Gelap
 // false = Modul LDR 4-pin (punya pin AO analog 0-4095)
 const bool LDR_DIGITAL_ONLY       = true;
-const int  LDR_DIGITAL_BRIGHT_RAW = 3200; // Nilai representatif saat terang (DO=LOW)
-const int  LDR_DIGITAL_DARK_RAW   = 300;  // Nilai representatif saat gelap  (DO=HIGH)
+const int  LDR_DIGITAL_BRIGHT_RAW = 4095; // Kode digital ternormalisasi saat terang (DO=LOW)
+const int  LDR_DIGITAL_DARK_RAW   = 0;  // Kode digital ternormalisasi saat gelap  (DO=HIGH)
 
 // Kalibrasi Polaritas Modul Komparator LM393:
 const bool LDR_INVERTED  = true;
@@ -146,9 +137,9 @@ int readRainNormalized(int &rawOut) {
 }
 
 // Baca DHT11 dengan cache 2 detik + retry cepat agar tidak mengganggu push instan LDR/Raindrop
-bool readDhtCached(float &outTemp, float &outHum, bool forceRefresh) {
+bool readDhtCached(float &outTemp, float &outHum, bool /*forceRefresh*/) {
   unsigned long now = millis();
-  if (!forceRefresh && !isnan(lastValidTemp) && !isnan(lastValidHum) && (now - lastDhtReadMs < DHT_CACHE_MS)) {
+  if (!isnan(lastValidTemp) && !isnan(lastValidHum) && (now - lastDhtReadMs < DHT_CACHE_MS)) {
     outTemp = lastValidTemp;
     outHum  = lastValidHum;
     return true;
@@ -168,11 +159,9 @@ bool readDhtCached(float &outTemp, float &outHum, bool forceRefresh) {
     delay(60);
   }
 
-  if (!isnan(lastValidTemp) && !isnan(lastValidHum)) {
-    outTemp = lastValidTemp;
-    outHum  = lastValidHum;
-    return true;
-  }
+  // Jangan mengirim sampel lama seolah-olah baru ketika DHT gagal.
+  lastValidTemp = NAN;
+  lastValidHum = NAN;
   return false;
 }
 
@@ -194,10 +183,11 @@ void sendSensorReading(bool triggeredByChange, int preRainRaw = -1, int preRainA
   snprintf(
     jsonBuf,
     sizeof(jsonBuf),
-    "{\"device_id\":\"%s\",\"temperature\":%.1f,\"humidity\":%.1f,\"light_raw\":%d,\"rain_raw\":%d}",
+    "{\"device_id\":\"%s\",\"temperature\":%.1f,\"humidity\":%.1f,\"light_mode\":\"%s\",\"light_raw\":%d,\"rain_raw\":%d}",
     DEVICE_ID,
     temperature,
     humidity,
+    LDR_DIGITAL_ONLY ? "digital" : "analog",
     lightRaw,
     rainRaw
   );
@@ -249,6 +239,7 @@ void sendSensorReading(bool triggeredByChange, int preRainRaw = -1, int preRainA
         }
       }
     }
+    httpIngest.end();
   } else {
     Serial.printf("[HTTP] Gagal mengirim (%s) setelah %lums\n", httpIngest.errorToString(httpCode).c_str(), elapsedMs);
     httpIngest.end(); // Reset socket jika error
@@ -331,12 +322,11 @@ void loop() {
     if ((rainChanged || lightChanged) && (now - lastSendMs >= MIN_PUSH_GAP_MS)) {
       lastSendMs = now;
       sendSensorReading(true, curRain, rainAdc, curLight, lightAdc);
-      return;
     }
   }
 
   // 2. Jalur Berkala (default tiap 2 detik): kirim pembaruan rutin termasuk suhu & kelembapan DHT11
-  if (now - lastSendMs >= sendIntervalMs) {
+  if (millis() - lastSendMs >= sendIntervalMs) {
     lastSendMs = now;
     sendSensorReading(false);
   }

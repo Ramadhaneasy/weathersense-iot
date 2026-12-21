@@ -7,6 +7,11 @@ import { WeatherSceneProvider } from './context/WeatherSceneContext';
 import { PublicLayout, AdminLayout } from './layouts/AppLayout';
 import { AdminRoute } from './components/auth/AdminRoute';
 import { DashboardPage } from './pages/DashboardPage';
+import { LiveMonitoringPage } from './pages/LiveMonitoringPage';
+import { HistoricalDataPage } from './pages/HistoricalDataPage';
+import { WeatherPredictionPage } from './pages/WeatherPredictionPage';
+import { DeviceDetailPage } from './pages/DeviceDetailPage';
+import { SettingsPage } from './pages/SettingsPage';
 import { DeviceManagementPage } from './pages/DeviceManagementPage';
 
 export const App: React.FC = () => {
@@ -33,6 +38,11 @@ export const App: React.FC = () => {
                 >
                   <Route index element={<DashboardPage mode="admin" />} />
                   <Route path="locations" element={<DeviceManagementPage />} />
+                  <Route path="settings" element={<SettingsPage />} />
+                  <Route path="live" element={<LiveMonitoringPage />} />
+                  <Route path="history" element={<HistoricalDataPage />} />
+                  <Route path="analysis" element={<WeatherPredictionPage />} />
+                  <Route path="devices/:id" element={<DeviceDetailPage />} />
                   <Route path="*" element={<Navigate to="/admin" replace />} />
                 </Route>
 

@@ -8,6 +8,10 @@ import {
   Menu,
   Moon,
   Shield,
+  Settings,
+  Activity,
+  History,
+  ChartNoAxesCombined,
   Sun,
   X,
 } from 'lucide-react';
@@ -30,11 +34,19 @@ interface AdminNavItem {
 const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/admin/locations', label: 'Manajemen Lokasi', icon: MapPin },
+  { to: '/admin/live', label: 'Monitoring', icon: Activity },
+  { to: '/admin/history', label: 'Riwayat', icon: History },
+  { to: '/admin/analysis', label: 'Analisis Lingkungan', icon: ChartNoAxesCombined },
+  { to: '/admin/settings', label: 'Pengaturan', icon: Settings },
 ];
 
 const ADMIN_PAGE_TITLES: Record<string, string> = {
   '/admin': 'Dashboard',
   '/admin/locations': 'Manajemen Lokasi',
+  '/admin/live': 'Monitoring',
+  '/admin/history': 'Riwayat',
+  '/admin/analysis': 'Analisis Lingkungan',
+  '/admin/settings': 'Pengaturan',
 };
 
 /**

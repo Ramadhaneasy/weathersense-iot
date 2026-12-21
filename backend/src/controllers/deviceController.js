@@ -1,4 +1,3 @@
-import { env } from '../config/env.js';
 import { getRepository } from '../models/repository.js';
 
 /**
@@ -8,15 +7,7 @@ import { getRepository } from '../models/repository.js';
  */
 export async function deviceHeartbeat(req, res, next) {
   try {
-    if (env.deviceIngestKey) {
-      const providedKey = req.headers['x-device-key'];
-      if (providedKey !== env.deviceIngestKey) {
-        return res.status(401).json({
-          success: false,
-          message: 'Kunci perangkat (X-Device-Key) tidak valid.',
-        });
-      }
-    }
+
 
     const { device_id: deviceCode, name, sensors } = req.body;
     const { device, isNew, reconnected } = await getRepository().upsertDiscoveredDevice({
@@ -24,6 +15,8 @@ export async function deviceHeartbeat(req, res, next) {
       name,
       sensors,
     });
+
+    if (!device.isActive || device.status === 'maintenance') return res.status(403).json({success: false, message: 'Perangkat tidak aktif atau sedang maintenance.'});
 
     // Hanya broadcast device:updated jika perangkat baru ditemukan atau baru tersambung ulang
     // (mencegah badai refetch HTTP setiap 30 detik pada seluruh browser klien)

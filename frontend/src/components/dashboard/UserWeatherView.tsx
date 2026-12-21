@@ -12,6 +12,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { useWeatherScene } from '../../context/WeatherSceneContext';
+import { useLiveClock } from '../../hooks/useLiveClock';
 import { sensorService } from '../../services/sensorService';
 import { CombinedSensorChart, SingleSensorChart } from '../charts/SensorChart';
 import { SensorIconBadge, WeatherConditionIcon } from '../ui/WeatherIcons';
@@ -42,6 +43,9 @@ export const UserWeatherView: React.FC<UserWeatherViewProps> = ({
   socketConnected,
 }) => {
   const { activeDevice, latestReading, recentReadings, analysis } = data;
+  const now = useLiveClock();
+  const lightMode = latestReading?.lightMode || 'legacy';
+  const stale = Boolean(latestReading && !latestReading.isSimulated && now.getTime() - new Date(latestReading.recordedAt).getTime() > Math.max(10, (data.sendIntervalSeconds || 2) * 3) * 1000);
   const { activeSceneKey } = useWeatherScene();
   const [chartTab, setChartTab] = useState<ChartTab>('combined');
   const [rangeHours, setRangeHours] = useState<number>(6);
@@ -52,6 +56,7 @@ export const UserWeatherView: React.FC<UserWeatherViewProps> = ({
       setRangeReadings(null);
       return;
     }
+    setRangeReadings(null);
     let cancelled = false;
     sensorService
       .getLiveMonitoring(selectedDeviceId || undefined, rangeHours)
@@ -68,12 +73,12 @@ export const UserWeatherView: React.FC<UserWeatherViewProps> = ({
     if (rangeHours === 6 || !rangeReadings) return recentReadings;
     if (!latestReading) return rangeReadings;
     const last = rangeReadings[rangeReadings.length - 1];
-    if (last && String(last.id) === String(latestReading.id)) return rangeReadings;
-    return [...rangeReadings, latestReading];
+    if (last && String(last.id) === String(latestReading.id)) return rangeReadings.filter(r => r.isSimulated === latestReading.isSimulated);
+    return [...rangeReadings.filter(r => r.isSimulated === latestReading.isSimulated), latestReading];
   }, [rangeHours, rangeReadings, recentReadings, latestReading]);
 
   const summaryPeriod = useMemo(() => {
-    const source = chartReadings.length > 0 ? chartReadings : latestReading ? [latestReading] : [];
+    const source = chartReadings.length > 0 ? chartReadings.filter(r => r.isSimulated === latestReading?.isSimulated) : latestReading ? [latestReading] : [];
     if (source.length === 0) {
       return { tempMax: null, tempMin: null, humAvg: null };
     }
@@ -116,14 +121,14 @@ export const UserWeatherView: React.FC<UserWeatherViewProps> = ({
               Belum Ada Lokasi Pemantauan
             </h1>
             <p className="mt-2.5 max-w-md text-xs sm:text-sm leading-relaxed text-white/80">
-              Lokasi dan perangkat sensor ESP32 belum diatur oleh Administrator. Data suhu, kelembapan, intensitas cahaya, dan grafik tren akan tampil otomatis di sini setelah lokasi ditambahkan.
+              Lokasi dan perangkat sensor ESP32 belum diatur oleh Administrator. Data suhu, kelembapan, kondisi cahaya, dan grafik tren akan tampil otomatis di sini setelah lokasi ditambahkan.
             </p>
 
             <div className="mt-7 grid w-full grid-cols-2 gap-2.5 sm:grid-cols-4 text-left">
               {[
                 { label: 'Suhu', value: '— °C' },
                 { label: 'Kelembapan', value: '— %' },
-                { label: 'Cahaya LDR', value: '— ADC' },
+                { label: 'Cahaya LDR', value: '—' },
                 { label: 'Hujan', value: 'Menunggu' },
               ].map((item) => (
                 <div
@@ -146,7 +151,8 @@ export const UserWeatherView: React.FC<UserWeatherViewProps> = ({
   return (
     <div className="space-y-3.5">
       {/* ===== BANNER PERINGATAN REAL-TIME (HUJAN / AMBANG BATAS) ===== */}
-      {data.alerts && data.alerts.length > 0 && (
+      {stale && <div role="status" className="rounded-2xl bg-amber-900/80 p-3 text-white text-sm">Data terakhir sudah kedaluwarsa. Periksa koneksi ESP32 dan DHT11; nilai di bawah adalah pembacaan terakhir.</div>}
+      {!stale && data.alerts && data.alerts.length > 0 && (
         <WeatherAlertBanner
           alerts={data.alerts}
           isRaining={Boolean(analysis?.isRaining)}
@@ -350,9 +356,9 @@ export const UserWeatherView: React.FC<UserWeatherViewProps> = ({
             <div className="relative z-10 flex items-start justify-between gap-2">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-[0.11em] text-white/75">
-                  Intensitas Cahaya
+                  Kondisi Cahaya
                 </p>
-                <p className="text-[11px] text-white/60">Sensor LDR (Relatif)</p>
+                <p className="text-[11px] text-white/60">Sensor LDR ({lightMode === 'digital' ? 'Digital' : lightMode === 'analog' ? 'Analog' : 'Mode belum diketahui'})</p>
               </div>
               <SensorIconBadge kind="light" lightRaw={latestReading?.lightRaw} />
             </div>
@@ -360,16 +366,16 @@ export const UserWeatherView: React.FC<UserWeatherViewProps> = ({
             <div className="relative z-10 mt-3.5">
               <div className="flex flex-wrap items-baseline gap-2">
                 <span className="text-3xl sm:text-4xl font-light tracking-tight tabular-nums sf-display">
-                  {formatIntegerID(latestReading?.lightRaw)}
+                  {!latestReading ? '—' : lightMode === 'digital' ? latestReading.lightCategory : formatIntegerID(latestReading.lightRaw)}
                 </span>
                 <span className="text-xs font-semibold text-amber-200">
-                  ADC ({formatNumberID(latestReading?.lightPercent, 0)}%)
+                  {lightMode === 'digital' ? 'DO' : lightMode === 'analog' ? 'ADC relatif' : 'Kode lama'}
                 </span>
               </div>
               <div className="mt-2">
                 {renderDeltaBadge(
                   analysis?.trends.light,
-                  latestReading?.lightCategory || 'Terang Sedang'
+                  latestReading?.lightCategory || 'Menunggu data'
                 )}
               </div>
             </div>
@@ -378,11 +384,11 @@ export const UserWeatherView: React.FC<UserWeatherViewProps> = ({
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/20">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-indigo-400 via-violet-300 to-amber-300 transition-all duration-700"
-                  style={{ width: `${Math.min(100, Math.max(3, latestReading?.lightPercent ?? 0))}%` }}
+                  style={{ width: `${Math.min(100, Math.max(0, latestReading?.lightPercent ?? 0))}%` }}
                 />
               </div>
               <p className="mt-1.5 text-[11px] text-white/70">
-                Skala 0–4.095 ADC relatif (bukan satuan lux)
+                {lightMode === 'digital' ? 'Status terang/gelap, bukan intensitas atau lux' : lightMode === 'analog' ? 'Skala ADC relatif, bukan lux' : 'Data lama tanpa informasi mode; bukan intensitas terverifikasi'}
               </p>
             </div>
           </motion.div>
@@ -407,7 +413,7 @@ export const UserWeatherView: React.FC<UserWeatherViewProps> = ({
             <div className="relative z-10 mt-3.5">
               <div className="flex flex-wrap items-baseline gap-2">
                 <span className="text-2xl sm:text-3xl font-semibold tracking-tight sf-display text-white">
-                  {latestReading?.rainStatus || analysis?.rainStatus || 'Kering'}
+                  {analysis?.rainStatus || latestReading?.rainStatus || '—'}
                 </span>
                 <span className="text-xs font-semibold text-cyan-200 tabular-nums">
                   {formatNumberID(latestReading?.rainPercent ?? 0, 0)}%
@@ -429,7 +435,7 @@ export const UserWeatherView: React.FC<UserWeatherViewProps> = ({
                 />
               </div>
               <p className="mt-1.5 text-[11px] text-white/70">
-                0% = Kering • 100% = Tetesan sangat deras
+                Kebasahan pelat relatif; bukan curah hujan atau bukti hujan masih berlangsung
               </p>
             </div>
           </motion.div>
@@ -555,15 +561,15 @@ export const UserWeatherView: React.FC<UserWeatherViewProps> = ({
                   <CloudRain className="h-3 w-3 text-cyan-200" /> Status Hujan
                 </p>
                 <p className="mt-1 text-xs font-semibold leading-snug text-cyan-100">
-                  {latestReading?.rainStatus || 'Kering'} ({formatNumberID(latestReading?.rainPercent ?? 0, 0)}%)
+                  {analysis?.rainStatus || latestReading?.rainStatus || '—'} ({formatNumberID(latestReading?.rainPercent ?? 0, 0)}%)
                 </p>
               </div>
               <div className="col-span-2 rounded-2xl border border-white/20 bg-white/10 p-2.5 flex items-center justify-between">
                 <span className="flex items-center gap-1 text-[10px] font-medium text-white/75">
-                  <Gauge className="h-3 w-3 text-emerald-200" /> Indeks Kenyamanan Termal
+                  <Gauge className="h-3 w-3 text-emerald-200" /> Indeks Lingkungan ({analysis?.comfortMethod || "—"})
                 </span>
                 <span className="text-sm font-semibold tabular-nums text-emerald-200">
-                  {analysis ? `${analysis.comfortIndex}/100` : '—'}
+                  {analysis ? `${analysis.comfortIndex.toLocaleString("id-ID")}/100` : '—'}
                 </span>
               </div>
             </div>
@@ -576,7 +582,7 @@ export const UserWeatherView: React.FC<UserWeatherViewProps> = ({
           </div>
 
           <p className="relative z-10 mt-3 border-t border-white/20 pt-2.5 text-[11px] leading-relaxed text-white/70">
-            Indikasi lokal berdasarkan sensor DHT11, LDR &amp; Raindrop MH-RD, bukan prakiraan cuaca meteorologis resmi.
+            Indikasi lokal berbasis sensor, bukan prakiraan cuaca resmi. Indeks kenyamanan merupakan model eksperimental.
           </p>
         </motion.section>
       </div>

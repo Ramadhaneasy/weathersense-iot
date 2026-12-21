@@ -1,3 +1,4 @@
+import { normalizeRainLabel } from '../services/analysisService.js';
 import { getPool } from '../config/database.js';
 
 function mapUser(row) {
@@ -97,12 +98,13 @@ function mapReading(row) {
     locationName: row.location_name || '',
     temperature: Number(row.temperature),
     humidity: Number(row.humidity),
+    lightMode: row.light_mode || 'legacy',
     lightRaw: Number(row.light_raw),
     lightPercent: Number(row.light_percent),
     lightCategory: row.light_category,
     rainRaw: Number(row.rain_raw ?? 0),
     rainPercent: Number(row.rain_percent ?? 0),
-    rainStatus: row.rain_status || 'Kering',
+    rainStatus: normalizeRainLabel(row.rain_status),
     environmentCondition: row.environment_condition,
     isSimulated: Boolean(row.is_simulated),
     recordedAt: row.recorded_at,
@@ -384,14 +386,15 @@ export const pgRepository = {
     return rows.map(mapDevice);
   },
 
-  async getDeviceById(id) {
-    const { rows } = await getPool().query(`${DEVICE_SELECT} WHERE d.id = $1 LIMIT 1`, [id]);
+  async getDeviceById(id, includeCount = true) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id))) return null;
+    const { rows } = await getPool().query(`${includeCount ? DEVICE_SELECT : DEVICE_SELECT.replace(",\n         (SELECT COUNT(*)::int FROM sensor_readings sr WHERE sr.device_id = d.id) AS reading_count", "")} WHERE d.id = $1 LIMIT 1`, [id]);
     return mapDevice(rows[0]);
   },
 
-  async getDeviceByCode(deviceCode) {
+  async getDeviceByCode(deviceCode, includeCount = true) {
     const { rows } = await getPool().query(
-      `${DEVICE_SELECT} WHERE UPPER(d.device_code) = UPPER($1) LIMIT 1`,
+      `${includeCount ? DEVICE_SELECT : DEVICE_SELECT.replace(",\n         (SELECT COUNT(*)::int FROM sensor_readings sr WHERE sr.device_id = d.id) AS reading_count", "")} WHERE UPPER(d.device_code) = UPPER($1) LIMIT 1`,
       [deviceCode]
     );
     return mapDevice(rows[0]);
@@ -524,7 +527,7 @@ export const pgRepository = {
     await getPool().query(
       `UPDATE devices
        SET last_seen_at = NOW(),
-           status = CASE WHEN is_active THEN $2 ELSE status END,
+           status = CASE WHEN is_active AND status <> 'maintenance' THEN $2 ELSE status END,
            updated_at = NOW()
        WHERE id = $1`,
       [deviceId, status]
@@ -532,11 +535,12 @@ export const pgRepository = {
   },
 
   async upsertDiscoveredDevice({ deviceCode, name = null, sensors = null }) {
-    const existing = await this.getDeviceByCode(deviceCode);
+    const existing = await this.getDeviceByCode(deviceCode, false);
     if (existing) {
       const wasConnected = existing.isConnected;
       await this.touchDeviceSeen(existing.id, 'online');
-      return { device: await this.getDeviceById(existing.id), isNew: false, reconnected: !wasConnected };
+      if (Array.isArray(sensors) && sensors.length) await getPool().query('UPDATE devices SET sensors = $2::jsonb WHERE id = $1', [existing.id, JSON.stringify(sensors)]);
+      return { device: await this.getDeviceById(existing.id, false), isNew: false, reconnected: !wasConnected };
     }
 
     const codeUpper = String(deviceCode).trim().toUpperCase();
@@ -572,9 +576,9 @@ export const pgRepository = {
       `INSERT INTO sensor_readings (
         device_id, temperature, humidity, light_raw, light_percent,
         light_category, rain_raw, rain_percent, rain_status,
-        environment_condition, is_simulated, recorded_at
+        environment_condition, is_simulated, recorded_at, light_mode
       )
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, COALESCE($12, NOW()))
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, COALESCE($12, NOW()), $13)
       RETURNING *`,
       [
         reading.deviceId,
@@ -589,10 +593,11 @@ export const pgRepository = {
         reading.environmentCondition,
         Boolean(reading.isSimulated),
         reading.recordedAt || null,
+        reading.lightMode || 'legacy',
       ]
     );
 
-    const device = await this.getDeviceById(reading.deviceId);
+    const device = await this.getDeviceById(reading.deviceId, false);
     return mapReading({
       ...rows[0],
       device_code: device?.deviceCode,
@@ -614,7 +619,7 @@ export const pgRepository = {
        JOIN devices d ON d.id = sr.device_id
        LEFT JOIN locations l ON l.device_id = d.id
        ${where}
-       ORDER BY sr.recorded_at DESC
+       ORDER BY sr.is_simulated ASC, sr.recorded_at DESC, sr.id DESC
        LIMIT 1`,
       params
     );
@@ -629,6 +634,7 @@ export const pgRepository = {
     limit = 200,
     order = 'DESC',
     skipStats = false,
+    isSimulated = null,
   } = {}) {
     const conditions = [];
     const params = [];
@@ -637,6 +643,7 @@ export const pgRepository = {
       params.push(deviceId);
       conditions.push(`sr.device_id = $${params.length}`);
     }
+    if (typeof isSimulated === 'boolean') { params.push(isSimulated); conditions.push(`sr.is_simulated = $${params.length}`); }
     if (rangeHours) {
       params.push(Number(rangeHours));
       conditions.push(`sr.recorded_at >= NOW() - ($${params.length} || ' hours')::INTERVAL`);
@@ -660,7 +667,7 @@ export const pgRepository = {
        JOIN devices d ON d.id = sr.device_id
        LEFT JOIN locations l ON l.device_id = d.id
        ${where}
-       ORDER BY sr.recorded_at ${safeOrder}
+       ORDER BY sr.recorded_at DESC, sr.id DESC
        LIMIT $${limitParams.length}`,
       limitParams
     );
@@ -668,7 +675,7 @@ export const pgRepository = {
     if (skipStats) {
       const { rows } = await readingsQuery;
       return {
-        readings: rows.map(mapReading),
+        readings: (safeOrder === 'ASC' ? [...rows].reverse() : rows).map(mapReading),
         totalAvailable: rows.length,
         stats: null,
       };
@@ -699,7 +706,7 @@ export const pgRepository = {
 
     const st = statsQuery.rows[0];
     return {
-      readings: rows.map(mapReading),
+      readings: (safeOrder === 'ASC' ? [...rows].reverse() : rows).map(mapReading),
       totalAvailable: countQuery.rows[0].total,
       stats: {
         count: Number(st.count),

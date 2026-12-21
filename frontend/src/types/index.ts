@@ -60,6 +60,7 @@ export interface SensorReading {
   locationName?: string;
   temperature: number;
   humidity: number;
+  lightMode?: 'digital' | 'analog' | 'legacy';
   lightRaw: number;
   lightPercent: number;
   lightCategory: string;
@@ -82,6 +83,36 @@ export interface DeviceEvent {
   createdAt: string;
 }
 
+export interface FuzzyRuleTrace {
+  id: string;
+  temperature: string;
+  humidity: string;
+  wetness: string;
+  light: string;
+  output: string;
+  strength: number;
+}
+
+export interface FuzzyAnalysis {
+  method: string;
+  modelVersion: string;
+  score: number;
+  category: 'rendah' | 'sedang' | 'tinggi';
+  label: string;
+  inputs: { temperature: number; humidity: number; wetness: number; lightMode: string; lightState: string };
+  memberships: Record<'temperature' | 'humidity' | 'wetness' | 'light', Record<string, number>>;
+  ruleCount: number;
+  activeRuleCount: number;
+  activeRules: FuzzyRuleTrace[];
+  outputStrengths: Record<'rendah' | 'sedang' | 'tinggi', number>;
+  centroid: {
+    numerator: number;
+    denominator: number;
+    step: number;
+    curve: Array<{ z: number; rendah: number; sedang: number; tinggi: number; aggregated: number }>;
+  };
+}
+
 export interface EnvironmentAnalysis {
   condition: string;
   level: 'optimal' | 'warm' | 'hot' | 'humid' | 'dim' | 'dark' | 'caution' | 'rainy';
@@ -90,6 +121,9 @@ export interface EnvironmentAnalysis {
   recommendations: string[];
   disclaimer: string;
   comfortIndex: number;
+  comfortMethod?: string;
+  fuzzy?: FuzzyAnalysis | null;
+  ruleBased?: { method: string; score: number; label: string };
   dewPointApprox: number;
   lightLevelLabel: string;
   lightPercent: number;
@@ -163,6 +197,7 @@ export interface DashboardPayload {
   alerts?: string[];
   isSimulated: boolean;
   storageDriver: 'postgresql' | 'simulation';
+  sendIntervalSeconds?: number;
   serverTime: string;
 }
 

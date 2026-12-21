@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,6 +9,8 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
+import { FuzzyAnalysisPanel } from '../components/analysis/FuzzyAnalysisPanel';
+import { useSocket } from '../hooks/useSocket';
 import { sensorService } from '../services/sensorService';
 import { deviceService } from '../services/deviceService';
 import { useWeatherScene } from '../context/WeatherSceneContext';
@@ -34,6 +36,8 @@ export const WeatherPredictionPage: React.FC = () => {
   const [trendReadings, setTrendReadings] = useState<SensorReading[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const latestRef = useRef<SensorReading | null>(null);
+  const requestRef = useRef(0);
 
   useEffect(() => {
     deviceService
@@ -46,10 +50,16 @@ export const WeatherPredictionPage: React.FC = () => {
   }, []);
 
   const fetchAnalysis = useCallback(async () => {
+    const request = ++requestRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await sensorService.getAnalysis(selectedDeviceId || undefined);
+      if (request !== requestRef.current) return;
+      const live = latestRef.current;
+      if (live && res.latestReading && live.deviceId === res.latestReading.deviceId &&
+        new Date(live.recordedAt).getTime() > new Date(res.latestReading.recordedAt).getTime()) return;
+      latestRef.current = res.latestReading;
       setDevice(res.device);
       setLatest(res.latestReading);
       setAnalysis(res.analysis);
@@ -57,15 +67,33 @@ export const WeatherPredictionPage: React.FC = () => {
       syncFromSensor(res.latestReading, res.analysis);
       if (!selectedDeviceId && res.device) setSelectedDeviceId(res.device.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memuat analisis kondisi lingkungan.');
+      if (request === requestRef.current) setError(err instanceof Error ? err.message : 'Gagal memuat analisis kondisi lingkungan.');
     } finally {
-      setLoading(false);
+      if (request === requestRef.current) setLoading(false);
     }
   }, [selectedDeviceId, syncFromSensor]);
 
   useEffect(() => {
     fetchAnalysis();
   }, [fetchAnalysis]);
+
+  const { connected } = useSocket({
+    onSensorUpdate: (payload) => {
+      if (!payload.reading || !payload.analysis || !selectedDeviceId || payload.reading.deviceId !== selectedDeviceId) return;
+      const current = latestRef.current;
+      if (current && current.deviceId === selectedDeviceId &&
+        ((!current.isSimulated && payload.reading.isSimulated) ||
+         new Date(payload.reading.recordedAt) < new Date(current.recordedAt))) return;
+      latestRef.current = payload.reading;
+      setDevice(payload.device);
+      setLatest(payload.reading);
+      setAnalysis(payload.analysis);
+      setTrendReadings(prev => [...prev.filter(r => r.deviceId === selectedDeviceId &&
+        r.isSimulated === payload.reading.isSimulated && String(r.id) !== String(payload.reading.id)), payload.reading].slice(-96));
+      syncFromSensor(payload.reading, payload.analysis);
+      setError(null);
+    },
+  });
 
   const renderTrendIcon = (trend: string) => {
     if (trend === 'naik' || trend === 'meningkat') {
@@ -90,8 +118,9 @@ export const WeatherPredictionPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/40 bg-indigo-500/20 px-3 py-1 text-xs font-semibold text-indigo-700 dark:text-indigo-200">
               <Sparkles className="h-3.5 w-3.5" />
-              Algoritma Internal (Tanpa API Cuaca Eksternal)
+              Fuzzy Mamdani + Rule-Based
             </span>
+            {connected && <span className="text-xs font-medium text-emerald-600 dark:text-emerald-300">● Live</span>}
             {analysis && <DataSourceBadge isSimulated={analysis.isSimulated} compact />}
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -147,8 +176,8 @@ export const WeatherPredictionPage: React.FC = () => {
 
               <div className="glass-panel p-4 space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-muted-glass">Indeks Kenyamanan Termal</span>
-                  <span className="font-bold text-indigo-600">{analysis.comfortIndex} / 100</span>
+                  <span className="font-semibold text-muted-glass">Indeks Kenyamanan Lingkungan</span>
+                  <span className="font-bold text-indigo-600">{analysis.comfortIndex.toLocaleString("id-ID")} / 100</span>
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-white/20">
                   <div
@@ -159,6 +188,7 @@ export const WeatherPredictionPage: React.FC = () => {
                     }}
                   />
                 </div>
+                <p className="text-xs text-muted-glass">{analysis.comfortMethod} {analysis.fuzzy ? `• ${analysis.fuzzy.label}` : ""}</p>
                 <div className="grid grid-cols-3 gap-2 pt-1 text-xs">
                   <div>
                     <p className="text-muted-glass">Titik Embun</p>
@@ -187,6 +217,8 @@ export const WeatherPredictionPage: React.FC = () => {
               </div>
             </div>
           </GlassCard>
+
+          <FuzzyAnalysisPanel analysis={analysis} />
 
           {/* 4 Delta Cards */}
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
@@ -244,15 +276,14 @@ export const WeatherPredictionPage: React.FC = () => {
               </div>
               <div className="mt-3 flex items-baseline justify-between">
                 <p className="heading-navy text-2xl font-light tabular-nums">
-                  {analysis.deltas.lightRaw >= 0 ? '+' : ''}
-                  {formatIntegerID(analysis.deltas.lightRaw)} ADC
+                  {latest.lightMode === 'digital' ? (analysis.deltas.lightRaw === 0 ? 'Tetap' : analysis.deltas.lightRaw > 0 ? 'Ke terang' : 'Ke gelap') : `${analysis.deltas.lightRaw >= 0 ? '+' : ''}${formatIntegerID(analysis.deltas.lightRaw)} kode`}
                 </p>
                 <span className="text-xs font-semibold capitalize text-muted-glass">
                   Tren {analysis.trends.light}
                 </span>
               </div>
               <p className="mt-1.5 text-xs text-muted-glass">
-                Saat ini: <strong>{formatIntegerID(latest.lightRaw)} ADC</strong> ({analysis.lightPercent}%)
+                Saat ini: <strong>{latest.lightCategory}</strong>
               </p>
             </GlassCard>
 
@@ -318,7 +349,7 @@ export const WeatherPredictionPage: React.FC = () => {
             <div className="mb-3">
               <h3 className="heading-navy text-sm sm:text-base">Grafik Tren Pembacaan 12 Jam Terakhir</h3>
               <p className="text-xs text-muted-glass">
-                Korelasi suhu (°C), kelembapan (%), dan intensitas cahaya relatif (%) pada {device?.deviceCode}.
+                Korelasi suhu (°C), kelembapan (%), dan kode pencahayaan relatif (digital 0/100 = status) pada {device?.deviceCode}.
               </p>
             </div>
             <CombinedSensorChart readings={trendReadings} height={250} />

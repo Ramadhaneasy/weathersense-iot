@@ -1,3 +1,4 @@
+import { normalizeRainLabel } from '../services/analysisService.js';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -7,7 +8,7 @@ import { env } from '../config/env.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const STORE_PATH = path.resolve(__dirname, '../../data/simulation-store.json');
+const STORE_PATH = process.env.LOCAL_STORE_PATH || path.resolve(__dirname, '../../data/simulation-store.json');
 
 export const DEVICE_ONLINE_TIMEOUT_MS = 45_000;
 
@@ -210,9 +211,10 @@ function enrichReading(r) {
   const loc = dev ? state.locations.find((l) => l.deviceId === dev.id) : null;
   return {
     ...r,
+    lightMode: r.lightMode || 'legacy',
     rainRaw: Number(r.rainRaw ?? 0),
     rainPercent: Number(r.rainPercent ?? 0),
-    rainStatus: r.rainStatus || 'Kering',
+    rainStatus: normalizeRainLabel(r.rainStatus),
     deviceCode: dev?.deviceCode || 'UNKNOWN',
     deviceName: dev?.name || 'Perangkat Tidak Dikenal',
     locationName: loc?.name || dev?.locationName || '-',
@@ -532,7 +534,7 @@ export const simulationRepository = {
     if (existing) {
       const wasConnected = computeIsConnected(existing.lastSeenAt, existing.isActive);
       existing.lastSeenAt = nowIso;
-      if (existing.isActive) existing.status = 'online';
+      if (existing.isActive && existing.status !== 'maintenance') existing.status = 'online';
       if (name && !existing.name) existing.name = name;
       if (Array.isArray(sensors) && sensors.length > 0) existing.sensors = sensors;
       existing.updatedAt = nowIso;
@@ -694,6 +696,7 @@ export const simulationRepository = {
       deviceId: reading.deviceId,
       temperature: Number(reading.temperature),
       humidity: Number(reading.humidity),
+      lightMode: reading.lightMode || 'legacy',
       lightRaw: Math.round(Number(reading.lightRaw)),
       lightPercent: Number(reading.lightPercent),
       lightCategory: reading.lightCategory,
@@ -705,22 +708,25 @@ export const simulationRepository = {
       recordedAt: reading.recordedAt || new Date().toISOString(),
     };
     state.readings.push(entry);
-    if (state.readings.length > 3500) {
-      state.readings.splice(0, state.readings.length - 3500);
+    if (state.readings.length > 1 && entry.recordedAt < state.readings[state.readings.length - 2].recordedAt) state.readings.sort((a,b) => new Date(a.recordedAt) - new Date(b.recordedAt) || a.id - b.id);
+    if (state.readings.length > env.localMaxReadings) {
+      state.readings.splice(0, state.readings.length - env.localMaxReadings);
     }
     persistState();
     return enrichReading(entry);
   },
 
   async getLatestReading(deviceId = null) {
-    // Cari dari belakang (data terbaru selalu di-push ke akhir array) -> O(1) umumnya
+    let simulated = null;
+    // Data aktual diutamakan meski sebelumnya ada data simulasi yang lebih baru.
     for (let i = state.readings.length - 1; i >= 0; i--) {
       const r = state.readings[i];
       if (!deviceId || r.deviceId === deviceId) {
-        return enrichReading(r);
+        if (!r.isSimulated) return enrichReading(r);
+        if (!simulated) simulated = r;
       }
     }
-    return null;
+    return simulated ? enrichReading(simulated) : null;
   },
 
   async getReadings({
@@ -731,9 +737,11 @@ export const simulationRepository = {
     limit = 200,
     order = 'DESC',
     skipStats = false,
+    isSimulated = null,
   } = {}) {
     let list = state.readings;
     if (deviceId) list = list.filter((r) => r.deviceId === deviceId);
+    if (typeof isSimulated === 'boolean') list = list.filter(r => Boolean(r.isSimulated) === isSimulated);
     if (rangeHours) {
       const cutoff = Date.now() - Number(rangeHours) * 3600 * 1000;
       list = list.filter((r) => new Date(r.recordedAt).getTime() >= cutoff);
@@ -752,6 +760,7 @@ export const simulationRepository = {
     const maxLimit = Number(limit);
 
     // Jalur cepat: data in-memory berurutan kronologis (oldest -> newest)
+    list = [...list].sort((a,b) => new Date(a.recordedAt) - new Date(b.recordedAt) || a.id - b.id);
     let sliced;
     if (order === 'ASC') {
       sliced = list.length > maxLimit ? list.slice(-maxLimit) : list;

@@ -6,7 +6,7 @@ export function notFoundHandler(_req, res) {
 }
 
 export function errorHandler(err, _req, res, _next) {
-  const status = err.status || (err.code === '23505' ? 409 : 500);
+  const status = err.status || (err.code === '23505' ? 409 : ['22P02', '23503'].includes(err.code) ? 400 : 500);
   let message = err.message || 'Terjadi kesalahan internal pada server.';
 
   if (err.code === '23505') {
@@ -19,6 +19,7 @@ export function errorHandler(err, _req, res, _next) {
 
   if (status >= 500) {
     console.error('[Server Error]', err);
+    message = 'Terjadi kesalahan internal pada server.';
   }
 
   res.status(status).json({

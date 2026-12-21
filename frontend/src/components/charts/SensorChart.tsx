@@ -38,8 +38,8 @@ const METRIC_CONFIG = {
     gradientId: 'humGrad',
   },
   lightRaw: {
-    label: 'Intensitas Cahaya (ADC)',
-    unit: ' ADC',
+    label: 'Kode Cahaya (0–4095)',
+    unit: '',
     color: '#8b5cf6',
     scenicColor: '#ddd6fe',
     gradientId: 'lightGrad',
@@ -77,6 +77,7 @@ export const SingleSensorChart: React.FC<SingleMetricChartProps> = React.memo(({
         fullTime: formatDateTimeID(r.recordedAt),
         value: Number(r[metric] ?? 0),
         lightCategory: r.lightCategory,
+        lightMode: r.lightMode || 'legacy',
         rainStatus: r.rainStatus || 'Kering',
       })),
     [readings, metric]
@@ -130,6 +131,7 @@ export const SingleSensorChart: React.FC<SingleMetricChartProps> = React.memo(({
                 fullTime: string;
                 value: number;
                 lightCategory: string;
+                lightMode: string;
                 rainStatus: string;
               };
               return (
@@ -145,7 +147,7 @@ export const SingleSensorChart: React.FC<SingleMetricChartProps> = React.memo(({
                   </p>
                   <p className="mt-1 font-bold" style={{ color: strokeColor }}>
                     {cfg.label}:{' '}
-                    {isAdcMetric ? Math.round(row.value).toLocaleString('id-ID') : row.value}
+                    {metric === 'lightRaw' && row.lightMode === 'digital' ? row.lightCategory : isAdcMetric ? Math.round(row.value).toLocaleString('id-ID') : row.value}
                     {cfg.unit}
                   </p>
                   {metric === 'lightRaw' && (
@@ -163,7 +165,7 @@ export const SingleSensorChart: React.FC<SingleMetricChartProps> = React.memo(({
             }}
           />
           <Area
-            type="monotone"
+            type={metric === 'lightRaw' ? 'stepAfter' : 'monotone'}
             dataKey="value"
             stroke={strokeColor}
             strokeWidth={2.4}
@@ -203,6 +205,8 @@ export const CombinedSensorChart: React.FC<{
         temperature: r.temperature,
         humidity: r.humidity,
         lightPercent: r.lightPercent,
+        lightMode: r.lightMode || 'legacy',
+        lightCategory: r.lightCategory,
         lightRaw: r.lightRaw,
         rainPercent: Number(r.rainPercent ?? 0),
         rainRaw: Number(r.rainRaw ?? 0),
@@ -247,6 +251,8 @@ export const CombinedSensorChart: React.FC<{
                 temperature: number;
                 humidity: number;
                 lightPercent: number;
+                lightMode: string;
+                lightCategory: string;
                 lightRaw: number;
                 rainPercent: number;
                 rainRaw: number;
@@ -270,7 +276,7 @@ export const CombinedSensorChart: React.FC<{
                     Kelembapan: {row.humidity.toFixed(1)}%
                   </p>
                   <p style={{ color: lightStroke }} className="font-semibold">
-                    Cahaya Relatif: {row.lightPercent}% ({row.lightRaw} ADC)
+                    Cahaya: {row.lightMode === 'digital' ? row.lightCategory : row.lightMode === 'analog' ? `${row.lightPercent}% ADC relatif` : `kode lama ${row.lightRaw}`}
                   </p>
                   <p style={{ color: rainStroke }} className="font-semibold">
                     Hujan: {row.rainStatus} ({row.rainPercent}% / {row.rainRaw} ADC)
@@ -304,9 +310,9 @@ export const CombinedSensorChart: React.FC<{
             isAnimationActive={false}
           />
           <Line
-            type="monotone"
+            type="stepAfter"
             dataKey="lightPercent"
-            name="Cahaya (%)"
+            name="Cahaya (digital 0/100 = kode)"
             stroke={lightStroke}
             strokeWidth={2.2}
             dot={false}
@@ -315,7 +321,7 @@ export const CombinedSensorChart: React.FC<{
           <Line
             type="monotone"
             dataKey="rainPercent"
-            name="Hujan (%)"
+            name="Kebasahan pelat (%)"
             stroke={rainStroke}
             strokeWidth={2.2}
             strokeDasharray="5 3"

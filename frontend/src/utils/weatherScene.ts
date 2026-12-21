@@ -32,7 +32,7 @@ export const WEATHER_SCENES: Record<WeatherSceneKey, WeatherSceneMeta> = {
     key: 'hot',
     label: 'Cerah Terik',
     shortLabel: 'Terik',
-    description: 'Suhu tinggi dan intensitas cahaya LDR sangat terang',
+    description: 'Suhu tinggi dengan kondisi LDR terang',
     imageUrl: '/backgrounds/hot.jpg',
     fallbackGradient: 'linear-gradient(180deg, #1d64c8 0%, #5da3f0 48%, #f6c478 100%)',
     scrimLight:
@@ -56,9 +56,9 @@ export const WEATHER_SCENES: Record<WeatherSceneKey, WeatherSceneMeta> = {
   },
   rainy: {
     key: 'rainy',
-    label: 'Hujan / Gerimis',
-    shortLabel: 'Hujan',
-    description: 'Sensor Raindrop MH-RD mendeteksi tetesan air atau hujan aktif',
+    label: 'Indikasi Pelat Basah',
+    shortLabel: 'Pelat basah',
+    description: 'Sensor Raindrop MH-RD mendeteksi kebasahan pelat',
     imageUrl: '/backgrounds/rainy.jpg',
     fallbackGradient: 'linear-gradient(180deg, #1d2d44 0%, #344e6c 52%, #526e8a 100%)',
     scrimLight:
@@ -95,9 +95,9 @@ export const WEATHER_SCENES: Record<WeatherSceneKey, WeatherSceneMeta> = {
   },
   night: {
     key: 'night',
-    label: 'Malam Hari',
-    shortLabel: 'Malam',
-    description: 'Pencahayaan sangat rendah (gelap / malam hari)',
+    label: 'Gelap',
+    shortLabel: 'Gelap',
+    description: 'Pencahayaan di titik sensor berada di bawah ambang',
     imageUrl: '/backgrounds/night.jpg',
     fallbackGradient: 'linear-gradient(180deg, #060b1e 0%, #101b3f 54%, #1e2d5c 100%)',
     scrimLight:
@@ -142,15 +142,15 @@ export function resolveWeatherSceneFromSensor(
   const rainStatus = (analysis?.rainStatus || reading.rainStatus || '').toLowerCase();
 
   // 0. Prioritas utama: Deteksi hujan dari sensor Raindrop MH-RD
-  if (
-    analysis?.isRaining ||
-    rain >= 900 ||
-    rainStatus.includes('hujan') ||
-    rainStatus.includes('gerimis') ||
-    condition.includes('hujan') ||
-    condition.includes('gerimis')
-  ) {
+  if (analysis ? analysis.isRaining === true : rain >= 900 || rainStatus.includes('basah') || rainStatus.includes('gerimis') || rainStatus.includes('hujan')) {
     return 'rainy';
+  }
+
+  if (reading.lightMode === 'digital') {
+    if (light === 0) return 'night';
+    if (hum >= 85) return 'misty';
+    if (temp >= 32.5) return 'hot';
+    return 'sunny';
   }
 
   // 1. Malam / Gelap (LDR rendah)

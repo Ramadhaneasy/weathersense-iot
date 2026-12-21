@@ -1,3 +1,4 @@
+import { requireDeviceKey } from '../middleware/deviceAuthMiddleware.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import {
@@ -49,13 +50,13 @@ const statusToggleSchema = z.object({
 });
 
 const heartbeatSchema = z.object({
-  device_id: z.string().trim().min(2, 'device_id wajib diisi.').max(64),
+  device_id: z.string().trim().min(3, 'device_id wajib diisi.').max(64).regex(/^[A-Za-z0-9_-]+$/),
   name: z.string().trim().max(140).optional(),
   sensors: z.array(z.string().trim().min(2)).optional(),
 });
 
 // Auto-discovery heartbeat dari ESP32
-router.post('/heartbeat', validateBody(heartbeatSchema), deviceHeartbeat);
+router.post('/heartbeat', validateBody(heartbeatSchema), requireDeviceKey, deviceHeartbeat);
 
 // Read-only publik
 router.get('/public', listPublicDevices);

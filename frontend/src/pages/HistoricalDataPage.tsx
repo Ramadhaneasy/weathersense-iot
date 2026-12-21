@@ -173,8 +173,8 @@ export const HistoricalDataPage: React.FC = () => {
                 <option value="all">Semua Parameter</option>
                 <option value="temperature">Suhu Udara (°C)</option>
                 <option value="humidity">Kelembapan (%)</option>
-                <option value="lightRaw">Intensitas Cahaya (ADC)</option>
-                <option value="rainRaw">Deteksi Hujan (ADC)</option>
+                <option value="lightRaw">Kode Cahaya (digital 0/4095)</option>
+                <option value="rainRaw">Kebasahan Pelat (ADC)</option>
               </select>
             </div>
 
@@ -307,8 +307,8 @@ export const HistoricalDataPage: React.FC = () => {
                 <div className="flex items-center gap-2.5">
                   <SensorIconBadge kind="light" lightRaw={data.stats.lightRaw.avg} size="sm" />
                   <div>
-                    <p className="text-xs font-bold text-violet-600">Statistik Cahaya (LDR ADC)</p>
-                    <p className="text-[11px] text-muted-glass">0–4.095 ADC</p>
+                    <p className="text-xs font-bold text-violet-600">Statistik Kode Cahaya</p>
+                    <p className="text-[11px] text-muted-glass">0–4.095 kode digital/analog</p>
                   </div>
                 </div>
               </div>
@@ -340,7 +340,7 @@ export const HistoricalDataPage: React.FC = () => {
                   <SensorIconBadge kind="rain" size="sm" />
                   <div>
                     <p className="text-xs font-bold text-cyan-600">Statistik Hujan (MH-RD)</p>
-                    <p className="text-[11px] text-muted-glass">0–4.095 ADC</p>
+                    <p className="text-[11px] text-muted-glass">0–4.095 kode digital/analog</p>
                   </div>
                 </div>
               </div>
@@ -409,7 +409,7 @@ export const HistoricalDataPage: React.FC = () => {
                       <th className="px-4 py-2.5 font-bold">Kelembapan</th>
                     )}
                     {(sensorFilter === 'all' || sensorFilter === 'lightRaw') && (
-                      <th className="px-4 py-2.5 font-bold">Cahaya (ADC Relatif)</th>
+                      <th className="px-4 py-2.5 font-bold">Cahaya (kode / status)</th>
                     )}
                     {(sensorFilter === 'all' || sensorFilter === 'rainRaw') && (
                       <th className="px-4 py-2.5 font-bold">Hujan (Raindrop)</th>
@@ -450,10 +450,10 @@ export const HistoricalDataPage: React.FC = () => {
                         {(sensorFilter === 'all' || sensorFilter === 'lightRaw') && (
                           <td className="whitespace-nowrap px-4 py-2.5">
                             <span className="font-semibold text-violet-700">
-                              {formatIntegerID(row.lightRaw)} ADC
+                              {row.lightMode === 'digital' ? row.lightCategory : `${formatIntegerID(row.lightRaw)} kode`}
                             </span>
                             <span className="ml-1.5 text-[11px] text-muted-glass">
-                              ({row.lightPercent}% • {row.lightCategory})
+                              ({row.lightMode === 'analog' ? `${row.lightPercent}% • ` : ''}{row.lightCategory})
                             </span>
                           </td>
                         )}

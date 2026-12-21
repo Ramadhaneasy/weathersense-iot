@@ -10,3 +10,6 @@ build/
 Thumbs.db
 backend/data/*.json
 
+
+firmware/**/secrets.h
+backend/data/*.tmp
